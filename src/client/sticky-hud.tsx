@@ -1,4 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type CSSProperties,
+  type ReactNode,
+} from 'react'
 import {
   CATEGORIES,
   createNoteId,
@@ -13,6 +23,7 @@ import type { StickyApi } from './api'
 import { copyText, downloadDeck } from './files'
 import { clearDeck, loadDeck, loadState, markMigrated, needsMigration, saveDeck, saveState } from './storage'
 import { ensureStyles } from './styles'
+import { useHudDrag } from './use-hud-drag'
 
 export type Translator = (key: string, params?: Record<string, string | number>) => string
 
@@ -20,16 +31,14 @@ export interface LocaleSnapshotLike {
   readonly active: string
 }
 
-export interface SessionSnapshotLike {
-  readonly blank: boolean
-}
-
 export type SnapshotSelector<T> = <S>(select: (snapshot: T) => S) => S
+
+export type DocumentPortal = (props: { readonly children?: ReactNode }) => ReactNode
 
 export interface StickyHudProps {
   t: Translator
   useLocale: SnapshotSelector<LocaleSnapshotLike>
-  useSession: SnapshotSelector<SessionSnapshotLike>
+  useDocumentPortal: () => DocumentPortal
   api: StickyApi
 }
 
@@ -117,13 +126,15 @@ function HudHeader({ label, children }: { readonly label: ReactNode; readonly ch
   )
 }
 
-function CardActions({ t, onOpenList, onCollapse }: {
+function CardActions({ t, onOpenList, onCollapse, onResetPosition }: {
   readonly t: Translator
   readonly onOpenList: () => void
   readonly onCollapse: () => void
+  readonly onResetPosition: () => void
 }) {
   return (
     <>
+      <button type="button" className="dsh-sticky-notes-ghost" onClick={onResetPosition}>{t('hud.resetPosition')}</button>
       <button type="button" className="dsh-sticky-notes-ghost" onClick={onOpenList}>{t('hud.all')}</button>
       <button type="button" className="dsh-sticky-notes-ghost" onClick={onCollapse}>{t('hud.collapse')}</button>
     </>
@@ -141,9 +152,12 @@ interface NoteCardProps {
   onNext: () => void
   onOpenList: () => void
   onCollapse: () => void
+  onResetPosition: () => void
 }
 
-function NoteCard({ t, note, index, total, copyState, onCopy, onPrev, onNext, onOpenList, onCollapse }: NoteCardProps) {
+function NoteCard({
+  t, note, index, total, copyState, onCopy, onPrev, onNext, onOpenList, onCollapse, onResetPosition,
+}: NoteCardProps) {
   const code = note.code
   const copyLabel = copyState !== null && copyState.id === note.id
     ? (copyState.ok ? t('hud.copied') : t('hud.copyFailed'))
@@ -151,7 +165,7 @@ function NoteCard({ t, note, index, total, copyState, onCopy, onPrev, onNext, on
   return (
     <section className="dsh-sticky-notes-card" aria-label={t('hud.title')}>
       <HudHeader label={t('hud.title')}>
-        <CardActions t={t} onOpenList={onOpenList} onCollapse={onCollapse} />
+        <CardActions t={t} onOpenList={onOpenList} onCollapse={onCollapse} onResetPosition={onResetPosition} />
       </HudHeader>
       <div className="dsh-sticky-notes-body">
         <span className="dsh-sticky-notes-tag">{t(CATEGORY_KEYS[note.category])}</span>
@@ -276,9 +290,12 @@ interface NotesManagerProps {
   onSelect: (index: number) => void
   onChange: (notes: Note[]) => void
   onRestore: () => void
+  onResetPosition: () => void
 }
 
-function NotesManager({ t, notes, canRestore, startEditing, onBack, onSelect, onChange, onRestore }: NotesManagerProps) {
+function NotesManager({
+  t, notes, canRestore, startEditing, onBack, onSelect, onChange, onRestore, onResetPosition,
+}: NotesManagerProps) {
   const [editing, setEditing] = useState<Draft | null>(() => (startEditing ? emptyDraft('git') : null))
   const [filter, setFilter] = useState<'all' | NoteCategory>('all')
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
@@ -356,6 +373,7 @@ function NotesManager({ t, notes, canRestore, startEditing, onBack, onSelect, on
       <section className="dsh-sticky-notes-card dsh-sticky-notes-manager" aria-label={t('hud.listTitle')}>
         <HudHeader label={editing.id === null ? t('editor.new') : t('editor.edit')}>
           <button type="button" className="dsh-sticky-notes-ghost" onClick={onBack}>{t('hud.back')}</button>
+          <button type="button" className="dsh-sticky-notes-ghost" onClick={onResetPosition}>{t('hud.resetPosition')}</button>
         </HudHeader>
         <NoteEditor t={t} initial={editing} onSave={saveNote} onCancel={() => { setEditing(null) }} />
       </section>
@@ -377,6 +395,7 @@ function NotesManager({ t, notes, canRestore, startEditing, onBack, onSelect, on
         )}
       >
         <button type="button" className="dsh-sticky-notes-ghost" onClick={onBack}>{t('hud.back')}</button>
+        <button type="button" className="dsh-sticky-notes-ghost" onClick={onResetPosition}>{t('hud.resetPosition')}</button>
       </HudHeader>
       <div className="dsh-sticky-notes-toolbar">
         <button type="button" className="dsh-sticky-notes-primary" onClick={startAdd}>{t('hud.add')}</button>
@@ -486,9 +505,9 @@ function NotesManager({ t, notes, canRestore, startEditing, onBack, onSelect, on
   )
 }
 
-export function StickyHud({ t, useLocale, useSession, api }: StickyHudProps) {
+export function StickyHud({ t, useLocale, useDocumentPortal, api }: StickyHudProps) {
   const activeLocale = useLocale(locale => locale.active)
-  const blank = useSession(session => session.blank)
+  const Portal = useDocumentPortal()
   const [storedDeck, setStoredDeck] = useState<Note[] | null>(loadDeck)
   const [initial] = useState(loadState)
   const [index, setIndex] = useState(initial.index)
@@ -501,9 +520,10 @@ export function StickyHud({ t, useLocale, useSession, api }: StickyHudProps) {
   const serverKeyRef = useRef<string | null>(null)
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve())
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     ensureStyles()
   }, [])
+  const { anchorRef, rootRef, position, onPointerDown, shouldActivatePill, resetPosition } = useHudDrag()
 
   const notes = useMemo(() => storedDeck ?? defaultNotes(activeLocale), [storedDeck, activeLocale])
   const total = notes.length
@@ -628,65 +648,95 @@ export function StickyHud({ t, useLocale, useSession, api }: StickyHudProps) {
     setIndex((currentIndex + delta + total) % total)
   }
 
-  if (blank) return null
+  const rootStyle: CSSProperties = position === null
+    ? { visibility: 'hidden' }
+    : { left: position.x, top: position.y }
 
+  let content: ReactNode
   if (collapsed) {
-    return (
-      <div className="dsh-sticky-notes-root">
-        <button type="button" className="dsh-sticky-notes-pill" onClick={() => { setCollapsed(false) }} aria-label={t('hud.open')}>
-          <NoteIcon />
-          <span>{t('hud.title')}</span>
-          {total === 0 ? null : <span className="dsh-sticky-notes-pill-count">{`${currentIndex + 1}/${total}`}</span>}
-        </button>
-      </div>
+    content = (
+      <button
+        type="button"
+        className="dsh-sticky-notes-pill"
+        onPointerUp={(event) => {
+          if (event.button !== 0) return
+          if (!shouldActivatePill()) return
+          setCollapsed(false)
+        }}
+        onClick={(event) => {
+          if (event.detail === 0) setCollapsed(false)
+        }}
+        aria-label={t('hud.open')}
+      >
+        <NoteIcon />
+        <span>{t('hud.title')}</span>
+        {total === 0 ? null : <span className="dsh-sticky-notes-pill-count">{`${currentIndex + 1}/${total}`}</span>}
+      </button>
     )
-  }
-
-  if (view === 'list') {
-    return (
-      <div className="dsh-sticky-notes-root">
-        <NotesManager
-          t={t}
-          notes={notes}
-          canRestore={storedDeck !== null}
-          startEditing={startAdding}
-          onBack={() => { setView('card') }}
-          onSelect={selectNote}
-          onChange={replaceDeck}
-          onRestore={restoreDefaults}
-        />
-      </div>
+  } else if (view === 'list') {
+    content = (
+      <NotesManager
+        t={t}
+        notes={notes}
+        canRestore={storedDeck !== null}
+        startEditing={startAdding}
+        onBack={() => { setView('card') }}
+        onSelect={selectNote}
+        onChange={replaceDeck}
+        onRestore={restoreDefaults}
+        onResetPosition={resetPosition}
+      />
+    )
+  } else if (current === undefined) {
+    content = (
+      <section className="dsh-sticky-notes-card" aria-label={t('hud.title')}>
+        <HudHeader label={t('hud.title')}>
+          <CardActions
+            t={t}
+            onOpenList={() => { openManager(false) }}
+            onCollapse={collapse}
+            onResetPosition={resetPosition}
+          />
+        </HudHeader>
+        <div className="dsh-sticky-notes-empty">
+          <p>{t('hud.empty')}</p>
+          <button type="button" className="dsh-sticky-notes-primary" onClick={() => { openManager(true) }}>
+            {t('hud.add')}
+          </button>
+        </div>
+      </section>
+    )
+  } else {
+    content = (
+      <NoteCard
+        t={t}
+        note={current}
+        index={currentIndex}
+        total={total}
+        copyState={copyState}
+        onCopy={copyCode}
+        onPrev={() => { step(-1) }}
+        onNext={() => { step(1) }}
+        onOpenList={() => { openManager(false) }}
+        onCollapse={collapse}
+        onResetPosition={resetPosition}
+      />
     )
   }
 
   return (
-    <div className="dsh-sticky-notes-root">
-      {current === undefined ? (
-        <section className="dsh-sticky-notes-card" aria-label={t('hud.title')}>
-          <HudHeader label={t('hud.title')}>
-            <CardActions t={t} onOpenList={() => { openManager(false) }} onCollapse={collapse} />
-          </HudHeader>
-          <div className="dsh-sticky-notes-empty">
-            <p>{t('hud.empty')}</p>
-            <button type="button" className="dsh-sticky-notes-primary" onClick={() => { openManager(true) }}>
-              {t('hud.add')}
-            </button>
-          </div>
-        </section>
-      ) : (
-        <NoteCard
-          t={t}
-          note={current}
-          index={currentIndex}
-          total={total}
-          copyState={copyState}
-          onCopy={copyCode}
-          onPrev={() => { step(-1) }}
-          onNext={() => { step(1) }}
-          onOpenList={() => { openManager(false) }}
-          onCollapse={collapse}
-        />
-      )}
-    </div>
+    <>
+      <span ref={anchorRef} className="dsh-sticky-notes-anchor" aria-hidden="true" />
+      <Portal>
+        <div
+          ref={rootRef}
+          className="dsh-sticky-notes-root"
+          style={rootStyle}
+          onPointerDown={onPointerDown}
+        >
+          {content}
+        </div>
+      </Portal>
+    </>
   )
 }

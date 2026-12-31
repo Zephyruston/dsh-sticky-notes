@@ -1,4 +1,12 @@
-import { DECK_STORAGE_KEY, STATE_STORAGE_KEY, parseDeckFile, serializeDeck, type Note } from '../shared/notes'
+import {
+  DECK_STORAGE_KEY,
+  POSITION_STORAGE_KEY,
+  STATE_STORAGE_KEY,
+  parseDeckFile,
+  serializeDeck,
+  type Note,
+} from '../shared/notes'
+import type { HudPosition } from './position'
 
 export const HOST_SYNC_KEY = 'dsh-sticky-notes:host-sync:v1'
 
@@ -71,6 +79,37 @@ export function loadState(): HudState {
 export function saveState(state: HudState): void {
   try {
     globalThis.localStorage.setItem(STATE_STORAGE_KEY, JSON.stringify(state))
+  } catch {
+    return
+  }
+}
+
+export function loadPosition(): HudPosition | null {
+  try {
+    const raw = globalThis.localStorage.getItem(POSITION_STORAGE_KEY)
+    if (raw === null) return null
+    const data: unknown = JSON.parse(raw)
+    if (typeof data !== 'object' || data === null) return null
+    const record = data as { x?: unknown; y?: unknown }
+    if (typeof record.x !== 'number' || typeof record.y !== 'number') return null
+    if (!Number.isFinite(record.x) || !Number.isFinite(record.y)) return null
+    return { x: record.x, y: record.y }
+  } catch {
+    return null
+  }
+}
+
+export function savePosition(position: HudPosition): void {
+  try {
+    globalThis.localStorage.setItem(POSITION_STORAGE_KEY, JSON.stringify(position))
+  } catch {
+    return
+  }
+}
+
+export function clearPosition(): void {
+  try {
+    globalThis.localStorage.removeItem(POSITION_STORAGE_KEY)
   } catch {
     return
   }

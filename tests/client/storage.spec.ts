@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict'
 import { test, vi } from 'vitest'
-import { DECK_STORAGE_KEY, STATE_STORAGE_KEY, serializeDeck, type Note } from '../../src/shared/notes'
-import { clearDeck, loadDeck, loadState, markMigrated, needsMigration, saveDeck, saveState } from '../../src/client/storage'
+import { DECK_STORAGE_KEY, POSITION_STORAGE_KEY, STATE_STORAGE_KEY, serializeDeck, type Note } from '../../src/shared/notes'
+import {
+  clearDeck,
+  clearPosition,
+  loadDeck,
+  loadPosition,
+  loadState,
+  markMigrated,
+  needsMigration,
+  saveDeck,
+  savePosition,
+  saveState,
+} from '../../src/client/storage'
 
 const NOTES: Note[] = [{ id: 'a', category: 'git', title: 'Title', body: 'Body', code: 'git status' }]
 
@@ -113,5 +124,58 @@ test('tracks the one-time host migration flag', () => {
     markMigrated()
   } finally {
     setSpy.mockRestore()
+  }
+})
+
+test('loadPosition returns null when nothing valid is stored', () => {
+  assert.equal(loadPosition(), null)
+  const cases = [
+    '{broken',
+    'null',
+    '[]',
+    JSON.stringify({ x: '1', y: 2 }),
+    JSON.stringify({ x: 1 }),
+    JSON.stringify({ x: null, y: 2 }),
+    '{"x":1e999,"y":2}',
+  ]
+  for (const raw of cases) {
+    localStorage.setItem(POSITION_STORAGE_KEY, raw)
+    assert.equal(loadPosition(), null)
+  }
+  const spy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+    throw new Error('blocked')
+  })
+  try {
+    assert.equal(loadPosition(), null)
+  } finally {
+    spy.mockRestore()
+  }
+})
+
+test('loadPosition reads finite coordinates', () => {
+  localStorage.setItem(POSITION_STORAGE_KEY, JSON.stringify({ x: 12.5, y: 40 }))
+  assert.deepEqual(loadPosition(), { x: 12.5, y: 40 })
+})
+
+test('savePosition stores coordinates and clearPosition removes them', () => {
+  savePosition({ x: 10, y: 20 })
+  assert.deepEqual(JSON.parse(localStorage.getItem(POSITION_STORAGE_KEY) ?? ''), { x: 10, y: 20 })
+  clearPosition()
+  assert.equal(localStorage.getItem(POSITION_STORAGE_KEY), null)
+  const setSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new Error('quota')
+  })
+  try {
+    savePosition({ x: 0, y: 0 })
+  } finally {
+    setSpy.mockRestore()
+  }
+  const removeSpy = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+    throw new Error('blocked')
+  })
+  try {
+    clearPosition()
+  } finally {
+    removeSpy.mockRestore()
   }
 })

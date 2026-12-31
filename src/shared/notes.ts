@@ -3,6 +3,7 @@ export const DECK_FORMAT = 'dsh-sticky-notes'
 export const DECK_VERSION = 1
 export const DECK_STORAGE_KEY = 'dsh-sticky-notes:deck:v1'
 export const STATE_STORAGE_KEY = 'dsh-sticky-notes:state:v1'
+export const POSITION_STORAGE_KEY = 'dsh-sticky-notes:position:v1'
 export const DECK_FILENAME = 'dsh-sticky-notes.json'
 export const DECK_ROUTE = '/dsh-sticky-notes/api/deck'
 

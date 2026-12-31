@@ -1,5 +1,5 @@
-import { act } from 'react'
-import { createElement, type ReactElement } from 'react'
+import { act, Fragment } from 'react'
+import { createElement, type ReactElement, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { ClientCtx, LocaleService } from '../../src/client/index'
 import type { StickyApi } from '../../src/client/api'
@@ -87,6 +87,10 @@ export function testTranslator(): Translator {
   }
 }
 
+export function InlinePortal({ children }: { readonly children?: ReactNode }): ReactNode {
+  return createElement(Fragment, null, children)
+}
+
 export function selectorOf<T>(snapshot: T): SnapshotSelector<T> {
   return select => select(snapshot)
 }
@@ -127,9 +131,9 @@ export interface Mounted {
   unmount: () => Promise<void>
 }
 
-export async function mount(element: ReactElement): Promise<Mounted> {
-  const container = document.createElement('div')
-  document.body.appendChild(container)
+export async function mount(element: ReactElement, host?: HTMLElement): Promise<Mounted> {
+  const container = host ?? document.createElement('div')
+  if (host === undefined) document.body.appendChild(container)
   const root = createRoot(container)
   await act(async () => {
     root.render(element)
@@ -145,7 +149,7 @@ export async function mount(element: ReactElement): Promise<Mounted> {
       await act(async () => {
         root.unmount()
       })
-      container.remove()
+      if (host === undefined) container.remove()
     },
   }
 }
@@ -158,11 +162,79 @@ export async function settle(): Promise<void> {
   await act(async () => {})
 }
 
-export async function click(element: Element | null): Promise<void> {
+export async function click(element: Element | null, detail = 0): Promise<void> {
   if (element === null) throw new Error('click target is missing')
   await act(async () => {
-    element.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    element.dispatchEvent(new MouseEvent('click', { bubbles: true, detail }))
   })
+}
+
+export interface PointerOptions {
+  pointerId?: number
+  pointerType?: string
+  button?: number
+  clientX?: number
+  clientY?: number
+}
+
+export async function pointer(
+  target: EventTarget | null,
+  type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel',
+  options: PointerOptions = {},
+): Promise<MouseEvent> {
+  if (target === null) throw new Error('pointer target is missing')
+  const event = new MouseEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    button: options.button ?? 0,
+    clientX: options.clientX ?? 0,
+    clientY: options.clientY ?? 0,
+  })
+  Object.defineProperty(event, 'pointerId', { value: options.pointerId ?? 1 })
+  Object.defineProperty(event, 'pointerType', { value: options.pointerType ?? 'mouse' })
+  await act(async () => {
+    target.dispatchEvent(event)
+  })
+  return event
+}
+
+export function rect(partial: Partial<DOMRect> = {}): DOMRect {
+  const left = partial.left ?? 0
+  const top = partial.top ?? 0
+  const right = partial.right ?? left + (partial.width ?? 0)
+  const bottom = partial.bottom ?? top + (partial.height ?? 0)
+  const width = partial.width ?? right - left
+  const height = partial.height ?? bottom - top
+  return {
+    x: left,
+    y: top,
+    left,
+    top,
+    right,
+    bottom,
+    width,
+    height,
+    toJSON: () => ({}),
+  }
+}
+
+export interface RectStubs {
+  root?: Partial<DOMRect>
+  anchor?: Partial<DOMRect>
+  seat?: Partial<DOMRect>
+}
+
+export function stubRects(stubs: RectStubs): () => void {
+  const original = HTMLElement.prototype.getBoundingClientRect
+  HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement): DOMRect {
+    if (this.classList.contains('dsh-sticky-notes-root')) return rect(stubs.root)
+    if (this.classList.contains('dsh-sticky-notes-anchor')) return rect(stubs.anchor)
+    if (this.hasAttribute('data-composer-seat')) return rect(stubs.seat)
+    return rect()
+  }
+  return () => {
+    HTMLElement.prototype.getBoundingClientRect = original
+  }
 }
 
 export async function setValue(element: Element | null, value: string): Promise<void> {
