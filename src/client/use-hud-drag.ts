@@ -42,6 +42,7 @@ export interface HudDrag {
 export function useHudDrag(): HudDrag {
   const [storedPosition] = useState(loadPosition)
   const [position, setPosition] = useState<HudPosition | null>(storedPosition)
+  const baseRef = useRef<HudPosition | null>(storedPosition)
   const positionRef = useRef<HudPosition>(storedPosition ?? { x: HUD_VIEWPORT_MARGIN, y: HUD_VIEWPORT_MARGIN })
   const measuredRef = useRef(storedPosition !== null)
   const anchorRef = useRef<HTMLSpanElement | null>(null)
@@ -53,15 +54,15 @@ export function useHudDrag(): HudDrag {
     if (draggingRef.current) return
     const geometry = syncHudGeometry(rootRef.current, anchorRef.current)
     const next = resolveHudPosition(
-      measuredRef.current ? positionRef.current : null,
+      baseRef.current,
       geometry.size,
       geometry.viewport,
       geometry.anchor,
       geometry.obstacle,
     )
     const current = positionRef.current
+    positionRef.current = next
     if (!measuredRef.current || current.x !== next.x || current.y !== next.y) {
-      positionRef.current = next
       measuredRef.current = true
       setPosition(next)
     }
@@ -94,7 +95,7 @@ export function useHudDrag(): HudDrag {
 
   const resetPosition = useCallback((): void => {
     clearPosition()
-    positionRef.current = { x: HUD_VIEWPORT_MARGIN, y: HUD_VIEWPORT_MARGIN }
+    baseRef.current = null
     measuredRef.current = false
     measure()
   }, [measure])
@@ -140,6 +141,7 @@ export function useHudDrag(): HudDrag {
         geometry.anchor,
         geometry.obstacle,
       )
+      baseRef.current = next
       positionRef.current = next
       setPosition(next)
     }

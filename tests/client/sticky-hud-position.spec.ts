@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { act } from 'react'
 import { test, vi } from 'vitest'
-import { POSITION_STORAGE_KEY } from '../../src/shared/notes'
+import { POSITION_STORAGE_KEY, STATE_STORAGE_KEY } from '../../src/shared/notes'
 import { HUD_MAX_HEIGHT_VAR, HUD_MIN_HEIGHT } from '../../src/client/position'
 import { StickyHud, type LocaleSnapshotLike } from '../../src/client/sticky-hud'
 import {
@@ -12,6 +12,7 @@ import {
   mount,
   pointer,
   query,
+  rect,
   selectorOf,
   stubRects,
   TestApi,
@@ -325,6 +326,36 @@ test('keeps the HUD inside the viewport when the window resizes', async () => {
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: width })
     Object.defineProperty(window, 'innerHeight', { configurable: true, value: height })
     restore()
+    await m.unmount()
+    host.remove()
+  }
+})
+
+test('returns the collapsed pill to its original position after expanding and collapsing', async () => {
+  localStorage.setItem(STATE_STORAGE_KEY, JSON.stringify({ index: 0, collapsed: true }))
+  const original = HTMLElement.prototype.getBoundingClientRect
+  HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement): DOMRect {
+    if (this.classList.contains('dsh-sticky-notes-root')) {
+      const collapsed = this.querySelector('.dsh-sticky-notes-pill') !== null
+      return rect(collapsed ? { width: 180, height: 26 } : { width: 360, height: 200 })
+    }
+    if (this.classList.contains('dsh-sticky-notes-anchor')) return rect({ left: 300, top: 600, width: 700, height: 0 })
+    if (this.hasAttribute('data-composer-seat')) return rect({ left: 300, top: 600, width: 700, height: 150 })
+    return rect()
+  }
+  const { host, mounted: m } = await mountInSeat()
+  try {
+    assert.deepEqual(styleOf(m.container), { left: '804px', top: '562px' })
+    const pill = query(m.container, '.dsh-sticky-notes-pill')
+    ok(pill !== null)
+    await pointer(pill, 'pointerdown', { button: 0 })
+    await pointer(pill, 'pointerup', { button: 0 })
+    assert.notEqual(query(m.container, '.dsh-sticky-notes-card'), null)
+    assert.deepEqual(styleOf(m.container), { left: '624px', top: '388px' })
+    await click(buttonByText(m.container, 'Minimize'))
+    assert.deepEqual(styleOf(m.container), { left: '804px', top: '562px' })
+  } finally {
+    HTMLElement.prototype.getBoundingClientRect = original
     await m.unmount()
     host.remove()
   }
